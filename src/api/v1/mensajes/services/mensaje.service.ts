@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, NotFoundException, InternalServerErrorException,Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Mensaje } from '../entities/mensaje.entity';
 import { Repository , DataSource, In} from 'typeorm';
@@ -6,9 +6,8 @@ import { AdjuntoMensaje } from '../entities/adjunto_mensaje.entity';
 import { DespachoMensaje } from '../entities/despacho_mensaje.entity';
 import { LogEntrega } from '../entities/log_entrega.entity';
 
-import { CreateMensajeDto } from '../dtos/mensaje_dto/historial-mensaje.dto';
 
-
+import { CreateMensajeDto } from '../dtos/mensaje_dto/create-mensaje.dto';
 import { PlantillaMensajeService } from './plantilla_mensaje.service';
 import { AdjuntoMensajeService } from './adjunto_mensaje.service';
 import { DespachoMensajeService } from './despacho_mensaje.service';
@@ -18,11 +17,13 @@ import { EstadoDespacho } from '../dtos/despacho_mensaje_dto/create-despacho_men
 
 
 
+import { DestinoMensaje } from '../entities/destino_mensaje.entity';
 
 
 
 import { FirebaseService } from '../../common/firebase/firebase.service';
 import { DispositivoService } from '../../dispositivo/dispositivo.service';
+import { find } from 'rxjs';
 
 @Injectable()
 export class MensajeService {
@@ -40,7 +41,6 @@ export class MensajeService {
         @InjectRepository(DespachoMensaje) private despachoRepo: Repository<DespachoMensaje>,
         @InjectRepository(LogEntrega) private logRepo: Repository<LogEntrega>,
 
-        private readonly mensajeService: MensajeService,
         private readonly plantillaService: PlantillaMensajeService,
         private readonly adjuntoService: AdjuntoMensajeService,
         private readonly despachoService: DespachoMensajeService,
@@ -220,7 +220,7 @@ export class MensajeService {
 
         // --- CAMBIO AQUÍ: Recargar mensaje para obtener adjuntos ---
         // Usamos mensajeService.findOne porque ya trae la relación 'adjuntos'
-        const mensajeCompleto = await this.mensajeService.findOne(mensaje.id);
+        const mensajeCompleto = await this.findOne(mensaje.id);
         
         let cuerpoNotificacion = mensajeCompleto.cuerpo;
 

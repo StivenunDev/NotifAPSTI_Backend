@@ -30,6 +30,8 @@ import * as Joi from 'joi';
         
         // Puerto del servidor
         PORT: Joi.number().default(3000),
+        
+        MAX_FILE_SIZE: Joi.number().default(5242880),
       }),
     }),
     ServeStaticModule.forRoot({

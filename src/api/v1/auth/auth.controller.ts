@@ -1,6 +1,6 @@
 import { Controller, Post, Body, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { LoginDto } from './login.dto'; // Crea este DTO simple (email, password)
+import { LoginDto } from './login.dto';
 
 @Controller('api/v1/auth')
 export class AuthController {

@@ -1,4 +1,4 @@
-import { DestinoMensaje } from 'src/destino_mensaje/entities/destino_mensaje.entity';
+import { DestinoMensaje } from '../mensajes/entities/destino_mensaje.entity';
 import { Matricula } from '../matricula/matricula.entity';
 import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
 

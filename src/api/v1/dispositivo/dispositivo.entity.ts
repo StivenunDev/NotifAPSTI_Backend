@@ -1,5 +1,5 @@
 import { Estudiante } from '../usuarios/entities/estudiante.entity';
-import { LogEntrega } from 'src/log_entrega/entities/log_entrega.entity';
+import { LogEntrega } from '../mensajes/entities/log_entrega.entity';
 import {
     Entity,
     PrimaryGeneratedColumn,

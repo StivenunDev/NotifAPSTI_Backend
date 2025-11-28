@@ -1,6 +1,6 @@
-import { Carrera } from 'src/carrera/entities/carrera.entity';
-import { Ciclo } from 'src/ciclo/entities/ciclo.entity';
-import { Estudiante } from 'src/estudiante/entities/estudiante.entity';
+import { Carrera } from '../carrera/carrera.entity';
+import { Ciclo } from '../ciclo/ciclo.entity';
+import { Estudiante } from '../usuarios/entities/estudiante.entity';
 import {
     Entity,
     PrimaryGeneratedColumn,

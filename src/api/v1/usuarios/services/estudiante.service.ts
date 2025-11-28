@@ -29,7 +29,6 @@ import { DispositivoService } from '../../dispositivo/dispositivo.service';
     @InjectRepository(Estudiante)
     private readonly estudianteRepository: Repository<Estudiante>,
 
-    private readonly estudianteBaseService: EstudianteService,
     private readonly matriculaBaseService: MatriculaService,
     private readonly carreraBaseService: CarreraService,
     private readonly cicloBaseService: CicloService,
@@ -138,7 +137,7 @@ import { DispositivoService } from '../../dispositivo/dispositivo.service';
         createMatriculaDto: CreateMatriculaDto,
     ) {
         // 1. Validar que el estudiante existe
-        await this.estudianteBaseService.findOne(estudianteId);
+        await this.findOne(estudianteId);
 
         // 2. Validar que la carrera existe
         await this.carreraBaseService.findOne(createMatriculaDto.carreraId);
@@ -161,7 +160,7 @@ import { DispositivoService } from '../../dispositivo/dispositivo.service';
         createDispositivoDto: CreateDispositivoDto,
     ) {
         // 1. Validar que el estudiante existe
-        await this.estudianteBaseService.findOne(estudianteId);
+        await this.findOne(estudianteId);
 
         // 2. Llamar al servicio base de dispositivos
         return this.dispositivoBaseService.registerDevice(

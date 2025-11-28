@@ -18,7 +18,7 @@ export enum EstadoMensaje {
     ARCHIVADO = 'archivado',
 }
 
-export class CreateMensajeDto {
+export class HistorialMensajeDto {
     @IsString()
     @IsNotEmpty()
     @MaxLength(255)

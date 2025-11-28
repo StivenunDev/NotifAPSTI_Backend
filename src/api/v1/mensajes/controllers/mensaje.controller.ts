@@ -12,11 +12,11 @@ import {
     HttpStatus,
 } from '@nestjs/common';
 
-import { CreateMensajeDto } from '../dtos/mensaje_dto/historial-mensaje.dto';
+import { CreateMensajeDto } from '../dtos/mensaje_dto/create-mensaje.dto';
 import { UpdateMensajeDto } from '../dtos/mensaje_dto/update-mensaje.dto';
 import { MensajeService } from '../services/mensaje.service';
 
-@Controller('api/v1/notificaciones/mensaje')
+@Controller('api/v1/mensaje')
 export class MensajeController {
     constructor(private readonly mensajeService: MensajeService) {}
 

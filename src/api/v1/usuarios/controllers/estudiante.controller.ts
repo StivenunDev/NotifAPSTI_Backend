@@ -24,7 +24,7 @@ import { DeregisterDeviceDto } from '../../dispositivo/dtos/desregistrar-disposi
 
 
 
-@Controller('api/v1/estudiantes')
+@Controller('api/v1/estudiante')
 export class EstudianteController {
     constructor(
         private readonly estudianteService: EstudianteService,
@@ -32,7 +32,7 @@ export class EstudianteController {
 
     //  * Endpoint para crear un nuevo estudiante.
     //  * Ruta: POST /estudiantes
-    @Post()
+    @Post() 
     @HttpCode(HttpStatus.CREATED)
     async create(
         @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
