@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { MulterModule } from '@nestjs/platform-express';
 
 // Entidades
 import { Admin } from './usuarios/entities/admin.entity';
@@ -71,6 +72,9 @@ import { DatabaseModule } from './database/database.module';
                     expiresIn: configService.get('JWT_EXPIRATION', '24h') 
                 },
             }),
+        }),
+        MulterModule.registerAsync({
+            useClass: FileService,
         }),
     ],
     controllers: [

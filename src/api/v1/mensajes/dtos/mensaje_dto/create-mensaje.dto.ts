@@ -35,6 +35,11 @@ export class CreateMensajeDto {
 
     @IsOptional()
     @IsArray()
+    @IsString({ each: true })
+    adjuntos?: string[];
+
+    @IsOptional()
+    @IsArray()
     @IsNumber({}, { each: true })
     adjuntoIds?: number[];
 

@@ -1,19 +1,23 @@
-import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, Logger, InternalServerErrorException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Admin } from '../entities/admin.entity';
+import { Admin,AdminRol } from '../entities/admin.entity';
 import { CreateAdminDto } from '../dtos/create-admin.dto';
 import { UpdateAdminDto } from '../dtos/update-admin.dto';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
 export class AdminService {
+    private readonly logger = new Logger(AdminService.name);
     constructor(
         @InjectRepository(Admin)
         private readonly adminRepository: Repository<Admin>,
     ) {}
 
     async create(createAdminDto: CreateAdminDto): Promise<Admin> {
+
+        this.logger.log(`Intentando registrar nuevo admin: ${createAdminDto.correo}`);
+
         // Hashear contraseña
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(createAdminDto.password, salt);
@@ -21,16 +25,21 @@ export class AdminService {
         const admin = this.adminRepository.create({
         ...createAdminDto,
         password: hashedPassword,
+        rol: createAdminDto.rol ?? AdminRol.OPERARIO, 
+        activo: true
         });
         
 
-        try {
-        return await this.adminRepository.save(admin);
+try {
+            const guardado = await this.adminRepository.save(admin);
+            this.logger.log(`Admin registrado con ID: ${guardado.id}`);
+            return guardado;
         } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            throw new ConflictException('El correo ya existe');
-        }
-        throw error;
+            this.logger.error(`Error al registrar admin: ${error.message}`, error.stack);
+            if (error.code === 'ER_DUP_ENTRY') {
+                throw new ConflictException('El correo electrónico ya está registrado.');
+            }
+            throw new InternalServerErrorException('Error al crear el usuario administrador.');
         }
     }
 

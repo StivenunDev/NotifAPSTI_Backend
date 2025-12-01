@@ -24,7 +24,7 @@ import { DeregisterDeviceDto } from '../../dispositivo/dtos/desregistrar-disposi
 
 
 
-@Controller('api/v1/estudiante')
+@Controller('api/v1/estudiantes')
 export class EstudianteController {
     constructor(
         private readonly estudianteService: EstudianteService,

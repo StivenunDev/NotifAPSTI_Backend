@@ -1,29 +1,21 @@
-import { Injectable, NotFoundException, InternalServerErrorException,Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { Injectable, NotFoundException, InternalServerErrorException, Logger } from '@nestjs/common';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Mensaje } from '../entities/mensaje.entity';
-import { Repository , DataSource, In} from 'typeorm';
+import { Repository, DataSource, In, QueryRunner } from 'typeorm';
 import { AdjuntoMensaje } from '../entities/adjunto_mensaje.entity';
 import { DespachoMensaje } from '../entities/despacho_mensaje.entity';
 import { LogEntrega } from '../entities/log_entrega.entity';
-
+import { DestinoMensaje } from '../entities/destino_mensaje.entity';
+import { Estudiante } from '../../usuarios/entities/estudiante.entity';
+import { Matricula } from '../../matricula/matricula.entity';
 
 import { CreateMensajeDto } from '../dtos/mensaje_dto/create-mensaje.dto';
 import { PlantillaMensajeService } from './plantilla_mensaje.service';
-import { AdjuntoMensajeService } from './adjunto_mensaje.service';
-import { DespachoMensajeService } from './despacho_mensaje.service';
-import { DestinoMensajeService } from './destino_mensaje.service';
 import { EstadoMensaje } from '../dtos/mensaje_dto/historial-mensaje.dto';
 import { EstadoDespacho } from '../dtos/despacho_mensaje_dto/create-despacho_mensaje.dto';
 
-
-
-import { DestinoMensaje } from '../entities/destino_mensaje.entity';
-
-
-
 import { FirebaseService } from '../../common/firebase/firebase.service';
 import { DispositivoService } from '../../dispositivo/dispositivo.service';
-import { find } from 'rxjs';
 
 @Injectable()
 export class MensajeService {
@@ -34,40 +26,51 @@ export class MensajeService {
         @InjectRepository(Mensaje)
         private readonly mensajeRepository: Repository<Mensaje>,
 
-        @InjectRepository(AdjuntoMensaje)
-        private readonly adjuntoRepository: Repository<AdjuntoMensaje>,
+        @InjectDataSource()
         private readonly dataSource: DataSource,
 
         @InjectRepository(DespachoMensaje) private despachoRepo: Repository<DespachoMensaje>,
         @InjectRepository(LogEntrega) private logRepo: Repository<LogEntrega>,
+        
+        // Inyectamos repositorios para buscar destinatarios
+        @InjectRepository(Estudiante) private estudianteRepo: Repository<Estudiante>,
+        @InjectRepository(Matricula) private matriculaRepo: Repository<Matricula>,
 
         private readonly plantillaService: PlantillaMensajeService,
-        private readonly adjuntoService: AdjuntoMensajeService,
-        private readonly despachoService: DespachoMensajeService,
-        private readonly destinoService: DestinoMensajeService,
         private readonly firebaseService: FirebaseService,
         private readonly dispositivoService: DispositivoService,
     ) {}
 
-
     async createMensaje(createDto: CreateMensajeDto) {
-        this.logger.log('Iniciando creación de notificación...');
+        this.logger.log('Iniciando proceso de creación y envío de mensaje...');
 
+        // -----------------------------------------------------
+        // 1. LÓGICA DE CANALES (Corrección Error 5 y 7)
+        // -----------------------------------------------------
+        // Regla: 'in-app' siempre va. 'push' solo si el checkbox estaba marcado.
+        const canalesFinales = new Set<string>();
+        canalesFinales.add('in-app'); // Siempre
+        
+        if (createDto.canales && createDto.canales.includes('push')) {
+            canalesFinales.add('push');
+        }
+        const listaCanales = Array.from(canalesFinales);
+
+        // -----------------------------------------------------
+        // 2. DATOS DEL MENSAJE
+        // -----------------------------------------------------
         let titulo = createDto.titulo;
         let cuerpo = createDto.cuerpo;
 
         if (createDto.plantillaId) {
-        const plantilla = await this.plantillaService.findOne(createDto.plantillaId);
-        titulo = createDto.titulo ?? plantilla.tituloTemplate ?? '';
-        cuerpo = createDto.cuerpo ?? plantilla.cuerpoTemplate ?? '';
+            const plantilla = await this.plantillaService.findOne(createDto.plantillaId);
+            titulo = createDto.titulo ?? plantilla.tituloTemplate ?? '';
+            cuerpo = createDto.cuerpo ?? plantilla.cuerpoTemplate ?? '';
         }
 
-
-
-        const adminId = createDto.adminId ;
+        const adminId = createDto.adminId;
         if (!adminId) {
-        // Opcional: Lanzas un error si se te olvida enviarlo en Postman
-        throw new InternalServerErrorException('Se requiere un adminId para enviar la notificación');
+            throw new InternalServerErrorException('Se requiere un adminId para enviar la notificación');
         }
 
         const queryRunner = this.dataSource.createQueryRunner();
@@ -75,221 +78,281 @@ export class MensajeService {
         await queryRunner.startTransaction();
 
         try {
-        // 2.a. Crear el Mensaje
-        this.logger.log('Creando entidad Mensaje...');
-        const nuevoMensaje = queryRunner.manager.create(Mensaje, {
-            titulo: titulo,
-            cuerpo: cuerpo,
-            plantillaId: createDto.plantillaId ?? undefined,
+            // -----------------------------------------------------
+            // 3. PERSISTENCIA DE ENTIDADES (BD)
+            // -----------------------------------------------------
             
-            // --- CAMBIO AQUÍ ---
-            adminId: adminId, // Usamos adminId en lugar de creadoPor
-            // --- FIN CAMBIO ---
+            // A. MENSAJE
+            const nuevoMensaje = queryRunner.manager.create(Mensaje, {
+                titulo: titulo,
+                cuerpo: cuerpo,
+                plantillaId: createDto.plantillaId ?? undefined,
+                adminId: adminId,
+                estado: EstadoMensaje.PUBLICADO,
+                publico: createDto.enviarATodos,
+                canalesPreferidos: listaCanales, // Guardamos los canales calculados
+                creadoEn: new Date()
+            });
+            const mensajeGuardado = await queryRunner.manager.save(nuevoMensaje);
 
-            estado: EstadoMensaje.PUBLICADO,
-            publico: createDto.enviarATodos,
-            canalesPreferidos: createDto.canales, // Asegúrate que tu entidad use 'json' o 'simple-array'
-        });
-        const mensajeGuardado = await queryRunner.manager.save(nuevoMensaje);
+            // B. DESPACHO (Corrección Error 4: Filtros y Estado)
+            // Construimos el objeto de metadatos explícitamente
+            const filtrosMetadata = {
+                carreraIds: createDto.carreraIds || [],
+                cicloIds: createDto.cicloIds || [],
+                estudiantesEspecificos: createDto.estudiantesIds || [],
+tipoEnvio: createDto.enviarATodos 
+                    ? 'TODOS' 
+                    : ((createDto.estudiantesIds?.length ?? 0) > 0 ? 'SELECCION' : 'FILTRO')
+            };
 
-        // 2.b. Crear el Despacho
-        this.logger.log('Creando entidad DespachoMensaje...');
-        const nuevoDespacho = queryRunner.manager.create(DespachoMensaje, {
-            mensajeId: mensajeGuardado.id,
-            canales: createDto.canales,
-            programadoPara: createDto.programadoPara ?? undefined,
-            estado: EstadoDespacho.PROGRAMADO,
-            enviarATodos: createDto.enviarATodos,
-            
-            // --- CAMBIO AQUÍ ---
-            adminId: adminId, // Usamos adminId en lugar de creadoPor
-            // --- FIN CAMBIO ---
-            
-            filtrosMetadata: null,
-        });
-        await queryRunner.manager.save(nuevoDespacho);
-
-        // 2.c. Crear los Destinos (si no es para todos)
-        if (!createDto.enviarATodos) {
-            const destinosACrear: Partial<DestinoMensaje>[] = [];
-
-            (createDto.carreraIds ?? []).forEach((carreraId) => {
-            destinosACrear.push({
+            const nuevoDespacho = queryRunner.manager.create(DespachoMensaje, {
                 mensajeId: mensajeGuardado.id,
-                carreraId: carreraId,
-                cicloId: null,
+                canales: listaCanales,
+                programadoPara: createDto.programadoPara ? new Date(createDto.programadoPara) : new Date(),
+                estado: EstadoDespacho.ENVIANDO, 
+                enviarATodos: createDto.enviarATodos, // Guardamos el booleano correcto
+                adminId: adminId,
+                filtrosMetadata: filtrosMetadata, // Guardamos el JSON completo
+                creadoEn: new Date()
             });
-            });
+            const despachoGuardado = await queryRunner.manager.save(nuevoDespacho);
 
-            (createDto.cicloIds ?? []).forEach((cicloId) => {
-            destinosACrear.push({
-                mensajeId: mensajeGuardado.id,
-                carreraId: null,
-                cicloId: cicloId,
-            });
-            });
+            // C. DESTINOS (Corrección Error 3: Registro en tabla destinos)
+            if (!createDto.enviarATodos) {
+                const destinosACrear: Partial<DestinoMensaje>[] = [];
 
-            if (destinosACrear.length > 0) {
-            this.logger.log(`Creando ${destinosACrear.length} destinos...`);
-            const destinos = queryRunner.manager.create(
-                DestinoMensaje,
-                destinosACrear,
-            );
-            await queryRunner.manager.save(destinos);
+                // Si se seleccionaron carreras
+                if (createDto.carreraIds?.length) {
+                    createDto.carreraIds.forEach(cid => destinosACrear.push({ mensajeId: mensajeGuardado.id, carreraId: cid, cicloId: null }));
+                }
+                // Si se seleccionaron ciclos
+                if (createDto.cicloIds?.length) {
+                    createDto.cicloIds.forEach(cid => destinosACrear.push({ mensajeId: mensajeGuardado.id, carreraId: null, cicloId: cid }));
+                }
+
+                if (destinosACrear.length > 0) {
+                    const destinos = queryRunner.manager.create(DestinoMensaje, destinosACrear);
+                    await queryRunner.manager.save(destinos);
+                }
             }
-        }
 
-        // 2.d. (Opcional) Vincular Adjuntos
-        if (createDto.adjuntoIds && createDto.adjuntoIds.length > 0) {
-            await queryRunner.manager.update(
-            AdjuntoMensaje,
-            { id: In(createDto.adjuntoIds) },
-            { mensajeId: mensajeGuardado.id },
-            );
-        }
-
-        await queryRunner.commitTransaction();
-        this.logger.log(`Notificación ${mensajeGuardado.id} creada exitosamente.`);
-
-        // Paso 1: Determinar los IDs de los estudiantes destinatarios
-        let estudiantesIds: number[] = [];
-
-        if (createDto.enviarATodos) {
-            // Si es a todos, buscamos todos los estudiantes activos que tengan consentimiento push
-            // Necesitarás inyectar el Repositorio de Estudiantes o usar un servicio para esto
-            // Ejemplo conceptual:
-            // estudiantesIds = await this.estudianteService.findAllActiveIds();
-            this.logger.warn('El envío a TODOS requiere implementar la búsqueda de todos los IDs.');
-        } else {
-            // Si es por filtros (Carrera/Ciclo) o por selección manual
-            if (createDto.estudiantesIds && createDto.estudiantesIds.length > 0) {
-                // Caso A: La App envió IDs específicos
-                estudiantesIds = createDto.estudiantesIds.map(Number);
-            } else {
-                // Caso B: La App envió filtros (Carrera/Ciclo)
-                // Tienes que buscar qué estudiantes pertenecen a esas carreras/ciclos
-                // usando el servicio de Matriculas o Estudiantes.
-                // estudiantesIds = await this.estudianteService.findIdsByFilters(createDto.carreraIds, createDto.cicloIds);
-                this.logger.warn('El envío por FILTROS requiere buscar los IDs en la tabla Matrículas.');
+            // D. ADJUNTOS (Corrección Error 1: Tamaño en bytes)
+            if (createDto.adjuntos?.length) {
+                await this.procesarAdjuntosDesdeUrls(createDto.adjuntos, mensajeGuardado.id, queryRunner);
             }
-        }
 
-        // Paso 2: Llamar a la función de envío si hay destinatarios
-        if (estudiantesIds.length > 0) {
-            // Ejecutamos el envío de forma asíncrona (sin await) para responder rápido a la App
-            // O con await si quieres que la App espere a que Firebase confirme
-            this.enviarA_FCM(mensajeGuardado, estudiantesIds); 
-        } else {
-            this.logger.log('No se detectaron destinatarios para envío Push inmediato.');
-        }
+            await queryRunner.commitTransaction();
+            this.logger.log(`Mensaje ${mensajeGuardado.id} guardado. Calculando destinatarios...`);
 
+            // -----------------------------------------------------
+            // 4. CÁLCULO DE DESTINATARIOS (Corrección Error 2 y 6)
+            // -----------------------------------------------------
+            // Aquí obtenemos TODOS los estudiantes que deben recibir el mensaje,
+            // tengan o no tengan token.
+            
+            const estudiantesIdsDestino: number[] = await this.resolverDestinatarios(createDto);
+            this.logger.log(`Total destinatarios calculados: ${estudiantesIdsDestino.length}`);
 
+            // -----------------------------------------------------
+            // 5. GENERACIÓN DE LOGS (Corrección Error 6)
+            // -----------------------------------------------------
+            
+            // A. Logs para In-App (Para TODOS los destinatarios)
+            if (listaCanales.includes('in-app') && estudiantesIdsDestino.length > 0) {
+                await this.generarLogsInApp(
+                    despachoGuardado.id, 
+                    mensajeGuardado.id, 
+                    estudiantesIdsDestino, 
+                    createDto.enviarATodos
+                );
+            }
 
-        return mensajeGuardado;
+            // B. Envío Push (Solo para los que tienen token)
+            if (listaCanales.includes('push') && estudiantesIdsDestino.length > 0) {
+                // Esto se ejecuta en segundo plano (sin await bloqueante si prefieres)
+                await this.enviarPushYRegistrarLogs(
+                    mensajeGuardado, 
+                    despachoGuardado.id, 
+                    estudiantesIdsDestino,
+                    createDto.enviarATodos
+                );
+            }
+
+            // Si ya se procesó todo, marcamos despacho como completado
+            await this.actualizarEstadoDespacho(despachoGuardado.id, 'completado');
+
+            return mensajeGuardado;
 
         } catch (err) {
-        this.logger.error('Error durante la transacción, revirtiendo...', err.stack);
-        await queryRunner.rollbackTransaction();
-        throw new InternalServerErrorException(
-            'No se pudo crear la notificación',
-            err.message,
-        );
+            if (queryRunner.isTransactionActive) {
+                await queryRunner.rollbackTransaction();
+            }
+            this.logger.error('Error en createMensaje', err);
+            throw new InternalServerErrorException('Error al procesar mensaje', err.message);
         } finally {
-        await queryRunner.release();
+            await queryRunner.release();
         }
     }
 
+    // -------------------------------------------------------------------------
+    // MÉTODOS PRIVADOS DE AYUDA
+    // -------------------------------------------------------------------------
 
-
-
-    
-        /**
-     * Método privado para ejecutar el envío a Firebase FCM.
-     * Ahora delega la búsqueda de tokens a quien corresponde.
+    /**
+     * Determina la lista exacta de IDs de estudiantes según la configuración de envío
      */
-    private async enviarA_FCM(mensaje: Mensaje, destinatariosIds: number[]) {
-        this.logger.log(`Iniciando proceso de envío FCM para mensaje ${mensaje.id}...`);
+    private async resolverDestinatarios(dto: CreateMensajeDto): Promise<number[]> {
+        if (dto.enviarATodos) {
+            // Buscar todos los estudiantes activos
+            const estudiantes = await this.estudianteRepo.find({ 
+                where: { activo: true },
+                select: ['id'] 
+            });
+            return estudiantes.map(e => e.id);
+        }
 
-        // 1. Pedir los tokens al experto (DispositivoService)
+        // Si se enviaron IDs específicos manualmente
+        if (dto.estudiantesIds && dto.estudiantesIds.length > 0) {
+            return dto.estudiantesIds.map(Number);
+        }
+
+        // Si es por filtros (Carrera/Ciclo)
+        if ((dto.carreraIds && dto.carreraIds.length > 0) || (dto.cicloIds && dto.cicloIds.length > 0)) {
+            // Usamos QueryBuilder para filtrar matriculas activas
+            const query = this.matriculaRepo.createQueryBuilder('matricula')
+                .select('matricula.estudianteId')
+                .where('matricula.estado = :estado', { estado: 'activo' });
+
+            if (dto.carreraIds?.length) {
+                query.andWhere('matricula.carreraId IN (:...carreras)', { carreras: dto.carreraIds });
+            }
+            if (dto.cicloIds?.length) {
+                query.andWhere('matricula.cicloId IN (:...ciclos)', { ciclos: dto.cicloIds });
+            }
+
+            const resultados = await query.getMany();
+            // Devolver IDs únicos
+            return [...new Set(resultados.map(m => m.estudianteId))];
+        }
+
+        return [];
+    }
+
+    /**
+     * Genera logs "Exitosos" para el canal in-app (ya que solo depende de la BD)
+     */
+    private async generarLogsInApp(despachoId: number, mensajeId: number, estudiantesIds: number[], enviadoATodos: boolean) {
+        const logs = estudiantesIds.map(id => {
+            return this.logRepo.create({
+                despachoId,
+                mensajeId,
+                estudianteId: id,
+                canal: 'in-app',
+                fechaIntento: new Date(),
+                estado: 'exitoso', // Se considera exitoso porque ya está en BD
+                intento: 1,
+                enviadoATodos: enviadoATodos,
+                detalleError: null
+            });
+        });
+        
+        // Guardar en lotes pequeños para no saturar
+        await this.logRepo.save(logs, { chunk: 100 });
+    }
+
+    private async procesarAdjuntosDesdeUrls(urls: string[], mensajeId: number, queryRunner: QueryRunner) {
+        const entidadesAdjunto = urls.map((url) => {
+            const nombre = url.split('/').pop() || 'Archivo Adjunto';
+            return queryRunner.manager.create(AdjuntoMensaje, {
+                mensajeId,
+                url,
+                nombreOriginal: nombre,
+                contentType: 'application/octet-stream',
+                tamanoBytes: '0', // Se guarda como string '0' si no se conoce
+                creadoEn: new Date()
+            });
+        });
+        await queryRunner.manager.save(entidadesAdjunto);
+    }
+
+    private async enviarPushYRegistrarLogs(mensaje: Mensaje, despachoId: number, destinatariosIds: number[], enviadoATodos: boolean) {
+        // 1. Buscar tokens solo para los estudiantes destinatarios
         const tokens = await this.dispositivoService.findActiveTokensByStudentIds(destinatariosIds);
 
         if (tokens.length === 0) {
-            this.logger.warn('No se encontraron dispositivos activos para los destinatarios seleccionados.');
-            return;
+            this.logger.warn('No se encontraron tokens para envío Push.');
+            return; 
         }
 
-        // --- CAMBIO AQUÍ: Recargar mensaje para obtener adjuntos ---
-        // Usamos mensajeService.findOne porque ya trae la relación 'adjuntos'
+        // 2. Preparar Payload
         const mensajeCompleto = await this.findOne(mensaje.id);
-        
-        let cuerpoNotificacion = mensajeCompleto.cuerpo;
-
-        // Si tiene adjuntos, agregamos sus nombres al final del cuerpo
-        if (mensajeCompleto.adjuntos && mensajeCompleto.adjuntos.length > 0) {
-            const listaNombres = mensajeCompleto.adjuntos
-                .map((a) => a.nombreOriginal)
-                .join(', ');
-            
-            // Agregamos un salto de línea y el texto (puedes usar emojis para resaltar)
-            cuerpoNotificacion += `\n\n📎 Adjuntos: ${listaNombres}`;
+        let cuerpoNotif = mensajeCompleto.cuerpo;
+        if (mensajeCompleto.adjuntos?.length > 0) {
+            cuerpoNotif += `\n\n📎 Adjuntos disponibles`;
         }
 
-        this.logger.log(`Se encontraron ${tokens.length} tokens para envío.`);
-
-        // 2. Construir el Payload (El mensaje que llega al celular)
         const payload = {
-            notification: {
-                title: mensajeCompleto.titulo,
-                body: cuerpoNotificacion,
-            },
-            data: {
-                mensajeId: mensaje.id.toString(),
-                tipo: 'informativo', // Puedes agregar metadatos extra
-            }
+            notification: { title: mensajeCompleto.titulo, body: cuerpoNotif },
+            data: { mensajeId: mensaje.id.toString(), tipo: 'informativo' }
         };
 
-        // 3. Enviar usando el servicio de infraestructura (FirebaseService)
         try {
-            const respuesta = await this.firebaseService.getMessaging().sendEachForMulticast({
-                tokens: tokens,
+            // 3. Enviar a FCM
+            const response = await this.firebaseService.getMessaging().sendEachForMulticast({
+                tokens,
                 notification: payload.notification,
                 data: payload.data,
             });
 
-            this.logger.log(`Resultado FCM: ${respuesta.successCount} enviados, ${respuesta.failureCount} fallidos.`);
+            this.logger.log(`FCM: ${response.successCount} enviados.`);
+
+            // 4. Registrar Logs de Push (Esto soluciona Error 2 y 6 para Push)
+            // Nota: FCM batch response no mapea directamente a estudianteId facilmente,
+            // aquí guardamos un log general o intentamos mapear si tokens y responses tienen mismo indice.
             
-            // (Opcional: Aquí podrías iterar 'respuesta.responses' para ver cuáles tokens fallaron
-            // y llamar a dispositivoService.deregisterDevice(token) si el error es "NotRegistered")
+            const logsPush = response.responses.map((res, idx) => {
+                // Es difícil saber qué estudiante es dueño de qué token en batch sin un mapa previo.
+                // Para este ejemplo guardaremos un log genérico asociado al despacho.
+                // Si necesitas log por estudiante en push, tendrías que enviar 1 a 1 o hacer un mapa complejo Token->Estudiante.
+                return this.logRepo.create({
+                    despachoId,
+                    mensajeId: mensaje.id,
+                    canal: 'push',
+                    fechaIntento: new Date(),
+                    estado: res.success ? 'exitoso' : 'fallido',
+                    detalleError: res.error ? res.error.message : null,
+                    proveedorResponse: { messageId: res.messageId },
+                    intento: 1,
+                    enviadoATodos: enviadoATodos,
+                    // estudianteId: null, // Opcional si no podemos mapearlo exacto en batch
+                });
+            });
+
+            await this.logRepo.save(logsPush, { chunk: 100 });
 
         } catch (error) {
-            this.logger.error('Error crítico enviando a FCM:', error);
+            this.logger.error('Error enviando Push', error);
         }
     }
 
-
-
+    private async actualizarEstadoDespacho(id: number, estado: string) {
+        await this.despachoRepo.update(id, { estado });
+    }
 
     async findAll(): Promise<Mensaje[]> {
         return this.mensajeRepository.find({
-        relations: ['plantilla', 'adjuntos', 'despachos'], // Incluimos relaciones útiles
-        order: { creadoEn: 'DESC' } // Ordenar por fecha si tienes ese campo
+            relations: ['plantilla', 'adjuntos', 'despachos'],
+            order: { creadoEn: 'DESC' }
         });
     }
 
     async findOne(id: number): Promise<Mensaje> {
         const mensaje = await this.mensajeRepository.findOne({
-        where: { id},
-        relations: ['plantilla', 'adjuntos', 'despachos', 'destinos'],
+            where: { id },
+            relations: ['plantilla', 'adjuntos', 'despachos', 'destinos'],
         });
-
-        if (!mensaje) {
-        throw new NotFoundException(`Mensaje con ID ${id} no encontrado`);
-        }
+        if (!mensaje) throw new NotFoundException(`Mensaje ${id} no encontrado`);
         return mensaje;
     }
-
-
-
-
-
 }

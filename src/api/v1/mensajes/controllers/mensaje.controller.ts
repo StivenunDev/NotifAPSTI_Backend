@@ -16,7 +16,7 @@ import { CreateMensajeDto } from '../dtos/mensaje_dto/create-mensaje.dto';
 import { UpdateMensajeDto } from '../dtos/mensaje_dto/update-mensaje.dto';
 import { MensajeService } from '../services/mensaje.service';
 
-@Controller('api/v1/mensaje')
+@Controller('api/v1/mensajes')
 export class MensajeController {
     constructor(private readonly mensajeService: MensajeService) {}
 

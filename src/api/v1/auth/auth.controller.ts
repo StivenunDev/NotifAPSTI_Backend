@@ -6,7 +6,7 @@ import { LoginDto } from './login.dto';
 export class AuthController {
     constructor(private readonly authService: AuthService) {}
 
-    @Post('login/admin')
+    @Post('login/admins')
     async loginAdmin(@Body() loginDto: LoginDto) {
         const user = await this.authService.validateAdmin(loginDto.correo, loginDto.password);
         if (!user) {
@@ -15,7 +15,7 @@ export class AuthController {
         return this.authService.login(user, 'admin');
     }
 
-    @Post('login/estudiante')
+    @Post('login/estudiantes')
     async loginEstudiante(@Body() loginDto: LoginDto) {
         const user = await this.authService.validateEstudiante(loginDto.correo, loginDto.password);
         if (!user) {
