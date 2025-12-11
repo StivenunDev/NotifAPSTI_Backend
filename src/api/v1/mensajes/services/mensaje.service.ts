@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, InternalServerErrorException, Logger } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Mensaje } from '../entities/mensaje.entity';
-import { Repository, DataSource, In, QueryRunner } from 'typeorm';
+import { Repository, DataSource, In, QueryRunner, Brackets } from 'typeorm';
 import { AdjuntoMensaje } from '../entities/adjunto_mensaje.entity';
 import { DespachoMensaje } from '../entities/despacho_mensaje.entity';
 import { LogEntrega } from '../entities/log_entrega.entity';
@@ -355,4 +355,53 @@ tipoEnvio: createDto.enviarATodos
         if (!mensaje) throw new NotFoundException(`Mensaje ${id} no encontrado`);
         return mensaje;
     }
+
+
+// MÉTODO: Filtra mensajes para la bandeja de entrada del estudiante
+
+    async findRelevantForStudent(
+    carreraId: number | null, 
+    cicloId: number | null,
+    estudianteId: number,
+    fechaRegistroEstudiante: Date
+    ): Promise<Mensaje[]> {
+        
+        return this.mensajeRepository.createQueryBuilder('mensaje') 
+        // Hacemos Left Join para ver los destinos específicos
+        .leftJoinAndSelect('mensaje.destinos', 'destino') 
+        // Traemos los adjuntos de una vez para que la App no haga más peticiones
+        .leftJoinAndSelect('mensaje.adjuntos', 'adjunto') 
+        
+        // FILTRO 1: Solo mensajes publicados
+        .where('mensaje.estado = :estado', { estado: 'publicado' })
+
+
+        
+    // Filtro de lógica (OR)
+        .andWhere(new Brackets((qb) => {
+            // 1. Mensajes Públicos
+            qb.where('mensaje.publico = :esPublico', { esPublico: true })
+            
+            // 2. Mensajes por Carrera o Ciclo (si tiene matrícula)
+            if (carreraId) qb.orWhere('destino.carreraId = :carreraId', { carreraId });
+            if (cicloId) qb.orWhere('destino.cicloId = :cicloId', { cicloId });
+
+            // 3. ¡NUEVO! Mensajes enviados ESPECÍFICAMENTE al estudiante (LogEntrega)
+            // Usamos una subconsulta EXISTS para ver si hay un log para este alumno y mensaje
+            qb.orWhere((subQb) => {
+                const subQuery = subQb.subQuery()
+                    .select("1")
+                    .from(LogEntrega, "log")
+                    .where("log.mensajeId = mensaje.id")
+                    .andWhere("log.estudianteId = :estudianteId")
+                    .getQuery();
+                return "EXISTS " + subQuery;
+            }, { estudianteId });
+        }))
+        
+        // Ordenar: Los más nuevos primero
+        .orderBy('mensaje.creadoEn', 'DESC')
+        .getMany();
+    }
+
 }

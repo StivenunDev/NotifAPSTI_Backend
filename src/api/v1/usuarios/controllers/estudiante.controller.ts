@@ -129,4 +129,9 @@ export class EstudianteController {
         deregisterDeviceDto.token,
         );
     }
+
+    @Get(':id/mensajes')
+    async getMensajesDelEstudiante(@Param('id', ParseIntPipe) id: number) {
+        return this.estudianteService.getInbox(id);
+    }
 }

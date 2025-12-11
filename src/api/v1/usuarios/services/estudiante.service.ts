@@ -21,6 +21,8 @@ import { CarreraService } from '../../carrera/carrera.service';
 import { CicloService } from '../../ciclo/ciclo.service';
 import { DispositivoService } from '../../dispositivo/dispositivo.service';
 
+import { MensajeService } from '../../mensajes/services/mensaje.service';
+
 
 
 @Injectable()
@@ -33,6 +35,7 @@ import { DispositivoService } from '../../dispositivo/dispositivo.service';
     private readonly carreraBaseService: CarreraService,
     private readonly cicloBaseService: CicloService,
     private readonly dispositivoBaseService: DispositivoService,
+    private readonly mensajeService: MensajeService,
     ) {}
 
 
@@ -177,4 +180,34 @@ import { DispositivoService } from '../../dispositivo/dispositivo.service';
         // Simplemente pasa la llamada al servicio base (Capa 1)
         return this.dispositivoBaseService.deregisterDevice(token);
     }
+
+
+
+    // MÉTODO: Obtiene la bandeja de entrada personalizada
+
+    async getInbox(estudianteId: number) {
+        // 1. Obtener info del estudiante (necesitamos su fecha de creación)
+        const estudiante = await this.findOne(estudianteId);
+        if (!estudiante) throw new NotFoundException('Estudiante no encontrado');
+
+        // 2. Buscar su matrícula ACTIVA para saber carrera y ciclo
+        // Nota: Idealmente crear un método findActiveByStudent en MatriculaService para optimizar
+        const todasLasMatriculas = await this.matriculaBaseService.findAll(); 
+        const matriculaActiva = todasLasMatriculas.find(
+            m => m.estudianteId === estudianteId && m.estado === 'activo'
+        );
+
+        // Si no tiene matrícula activa, asumimos null (solo verá mensajes públicos)
+        const carreraId = matriculaActiva ? matriculaActiva.carreraId : null;
+        const cicloId = matriculaActiva ? matriculaActiva.cicloId : null;
+
+        // 3. Llamar al filtro avanzado del MensajeService
+        return this.mensajeService.findRelevantForStudent(
+            carreraId,
+            cicloId,
+            estudianteId,
+            estudiante.creadoEn || new Date(0) // Fallback por si es null
+        );
+    }
+
 }
